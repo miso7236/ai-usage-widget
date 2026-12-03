@@ -133,13 +133,17 @@ def enable_dpi_awareness() -> None:
         pass
 
 
-def get_monitor_rects(root: tk.Tk) -> tuple[list[Rect], Rect]:
-    """연결된 모든 모니터의 작업 영역 목록과 주 모니터 영역을 반환한다."""
-    primary: Rect = (0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
-    if sys.platform != "win32":
-        return [primary], primary
-    try:
-        import ctypes
+_MONITOR_TYPES: tuple | None = None
+
+
+def _monitor_types() -> tuple:
+    """모니터 조회에 쓰는 (MONITORINFO, 콜백 타입). 한 번만 만든다.
+
+    ctypes는 WINFUNCTYPE으로 만든 콜백 타입을 내부 캐시에 넣고 지우지 않는다. 구조체를 호출마다
+    새로 정의하면 콜백 타입도 매번 새로 생겨 호출 한 번에 약 10KB씩 영영 남는다.
+    """
+    global _MONITOR_TYPES
+    if _MONITOR_TYPES is None:
         from ctypes import wintypes
 
         class RECT(ctypes.Structure):
@@ -158,18 +162,28 @@ def get_monitor_rects(root: tk.Tk) -> tuple[list[Rect], Rect]:
                 ("dwFlags", wintypes.DWORD),
             ]
 
-        monitors: list[Rect] = []
-        found_primary: Rect | None = None
-        user32 = ctypes.windll.user32
-        MONITORINFOF_PRIMARY = 1
-
-        MonitorEnumProc = ctypes.WINFUNCTYPE(
+        enum_proc = ctypes.WINFUNCTYPE(
             wintypes.BOOL,
             wintypes.HMONITOR,
             wintypes.HDC,
             ctypes.POINTER(RECT),
             wintypes.LPARAM,
         )
+        _MONITOR_TYPES = (MONITORINFO, enum_proc)
+    return _MONITOR_TYPES
+
+
+def get_monitor_rects(root: tk.Tk) -> tuple[list[Rect], Rect]:
+    """연결된 모든 모니터의 작업 영역 목록과 주 모니터 영역을 반환한다."""
+    primary: Rect = (0, 0, root.winfo_screenwidth(), root.winfo_screenheight())
+    if sys.platform != "win32":
+        return [primary], primary
+    try:
+        MONITORINFO, MonitorEnumProc = _monitor_types()
+        monitors: list[Rect] = []
+        found_primary: Rect | None = None
+        user32 = ctypes.windll.user32
+        MONITORINFOF_PRIMARY = 1
 
         def _cb(hmon, _hdc, _lprect, _lparam):
             info = MONITORINFO()
